@@ -20,27 +20,30 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y git zip unzip openjdk-17-jdk autoconf libtool pkg-config zlib1g-dev cmake libffi-dev libssl-dev
+          sudo apt-get install -y git zip unzip openjdk-17-jdk autoconf libtool pkg-config zlib1g-dev cmake libffi-dev libssl-dev automake
 
       - name: Install buildozer and cython
         run: |
           python3 -m pip install --upgrade --break-system-packages pip wheel setuptools
-          python3 -m pip install --break-system-packages "cython<3.0" buildozer
+          python3 -m pip install --break-system-packages "cython<3.0" buildozer virtualenv
 
-      - name: Initialize buildozer.spec
+      - name: Prepare buildozer.spec
         run: |
-          buildozer init
-          sed -i 's/title = My Application/title = KeyChecker Pro/' buildozer.spec
-          sed -i 's/package.name = myapp/package.name = keycheckerpro/' buildozer.spec
-          sed -i 's/requirements = python3,kivy/requirements = python3,kivy,requests,urllib3,certifi,idna,charset-normalizer/' buildozer.spec
-          sed -i 's/#android.permissions = INTERNET/android.permissions = INTERNET/' buildozer.spec
-          sed -i 's/#android.accept_sdk_license = False/android.accept_sdk_license = True/' buildozer.spec
+          if [ ! -f buildozer.spec ]; then buildozer init; fi
+          sed -i 's/^title = .*/title = KeyChecker Pro/' buildozer.spec
+          sed -i 's/^package.name = .*/package.name = keycheckerpro/' buildozer.spec
+          sed -i 's/^requirements = .*/requirements = python3,kivy,requests,urllib3,certifi,idna,charset-normalizer/' buildozer.spec
+          sed -i 's/^#android.permissions = .*/android.permissions = INTERNET/' buildozer.spec
+          sed -i 's/^#android.accept_sdk_license = .*/android.accept_sdk_license = True/' buildozer.spec
+          sed -i 's/^#android.api = .*/android.api = 33/' buildozer.spec
+          sed -i 's/^#android.ndk = .*/android.ndk = 25b/' buildozer.spec
 
       - name: Build APK
         run: buildozer android debug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
+        if: success()
         with:
           name: KeyChecker-Pro-APK
           path: bin/*.apk
