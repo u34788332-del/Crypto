@@ -20,7 +20,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y git zip unzip openjdk-17-jdk python3-pip autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo6 cmake libffi-dev libssl-dev
+          sudo apt-get install -y git zip unzip openjdk-17-jdk autoconf libtool pkg-config zlib1g-dev cmake libffi-dev libssl-dev
 
       - name: Install buildozer and cython
         run: |
@@ -32,8 +32,9 @@ jobs:
           buildozer init
           sed -i 's/title = My Application/title = KeyChecker Pro/' buildozer.spec
           sed -i 's/package.name = myapp/package.name = keycheckerpro/' buildozer.spec
-          sed -i 's/requirements = python3,kivy/requirements = python3,kivy,requests,base58,mnemonic,ecdsa,pycryptodome,cryptography,idna,certifi,urllib3,charset-normalizer/' buildozer.spec
+          sed -i 's/requirements = python3,kivy/requirements = python3,kivy,requests,urllib3,certifi,idna,charset-normalizer/' buildozer.spec
           sed -i 's/#android.permissions = INTERNET/android.permissions = INTERNET/' buildozer.spec
+          sed -i 's/#android.accept_sdk_license = False/android.accept_sdk_license = True/' buildozer.spec
 
       - name: Build APK
         run: buildozer android debug
