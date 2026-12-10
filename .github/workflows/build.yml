@@ -1,0 +1,35 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: Install buildozer and dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git zip unzip openjdk-17-jdk python3-pip autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev
+          pip install --upgrade pip cython==0.29.36 buildozer
+      - name: Initialize buildozer.spec
+        run: |
+          buildozer init
+          sed -i 's/title = My Application/title = KeyChecker Pro/' buildozer.spec
+          sed -i 's/package.name = myapp/package.name = keycheckerpro/' buildozer.spec
+          sed -i 's/requirements = python3,kivy/requirements = python3,kivy,requests,base58,mnemonic,ecdsa,pycryptodome,cryptography,idna,certifi,urllib3,charset-normalizer/' buildozer.spec
+          sed -i 's/#android.permissions = INTERNET/android.permissions = INTERNET/' buildozer.spec
+      - name: Build APK
+        run: buildozer android debug
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: KeyChecker-Pro-APK
+          path: bin/*.apk
