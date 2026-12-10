@@ -30,15 +30,25 @@ jobs:
       - name: Configure buildozer.spec
         run: |
           if [ ! -f buildozer.spec ]; then buildozer init; fi
-          sed -i 's/^title = .*/title = KeyChecker Pro/' buildozer.spec
-          sed -i 's/^package.name = .*/package.name = keycheckerpro/' buildozer.spec
-          sed -i 's/^requirements = .*/requirements = python3,kivy,requests,urllib3,certifi,idna,charset-normalizer/' buildozer.spec
-          sed -i 's/^#android.permissions = .*/android.permissions = INTERNET/' buildozer.spec
-          sed -i 's/^#android.accept_sdk_license = .*/android.accept_sdk_license = True/' buildozer.spec
-          sed -i 's/^#android.api = .*/android.api = 33/' buildozer.spec
-          sed -i 's/^#android.minapi = .*/android.minapi = 21/' buildozer.spec
-          sed -i 's/^#android.ndk = .*/android.ndk = 25b/' buildozer.spec
-          sed -i 's/^#android.build_tools_version = .*/android.build_tools_version = 33.0.2/' buildozer.spec
+          python3 -c '
+p = "buildozer.spec"
+txt = open(p, encoding="utf-8").read()
+import re
+txt = re.sub(r"^#?\s*title\s*=.*", "title = KeyChecker Pro", txt, flags=re.M)
+txt = re.sub(r"^#?\s*package\.name\s*=.*", "package.name = keycheckerpro", txt, flags=re.M)
+txt = re.sub(r"^#?\s*requirements\s*=.*", "requirements = python3,kivy,requests,urllib3,certifi,idna,charset-normalizer", txt, flags=re.M)
+txt = re.sub(r"^#?\s*android\.permissions\s*=.*", "android.permissions = INTERNET", txt, flags=re.M)
+txt = re.sub(r"^#?\s*android\.accept_sdk_license\s*=.*", "android.accept_sdk_license = True", txt, flags=re.M)
+txt = re.sub(r"^#?\s*android\.api\s*=.*", "android.api = 33", txt, flags=re.M)
+txt = re.sub(r"^#?\s*android\.minapi\s*=.*", "android.minapi = 21", txt, flags=re.M)
+txt = re.sub(r"^#?\s*android\.ndk\s*=.*", "android.ndk = 25b", txt, flags=re.M)
+if re.search(r"^#?\s*android\.build_tools_version\s*=.*", txt, flags=re.M):
+    txt = re.sub(r"^#?\s*android\.build_tools_version\s*=.*", "android.build_tools_version = 33.0.2", txt, flags=re.M)
+else:
+    txt += "\nandroid.build_tools_version = 33.0.2\n"
+open(p, "w", encoding="utf-8").write(txt)
+'
+          grep -E "title|package\.name|requirements|android\.(api|minapi|ndk|build_tools_version|accept_sdk_license|permissions)" buildozer.spec
 
       - name: Build APK
         run: buildozer android debug
