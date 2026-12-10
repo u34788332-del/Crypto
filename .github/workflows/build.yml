@@ -20,12 +20,12 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y git zip unzip openjdk-17-jdk python3-pip autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev
+          sudo apt-get install -y git zip unzip openjdk-17-jdk python3-pip autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo6 cmake libffi-dev libssl-dev
 
       - name: Install buildozer and cython
         run: |
-          pip install --upgrade pip wheel setuptools
-          pip install "cython<3.0" buildozer
+          python3 -m pip install --upgrade --break-system-packages pip wheel setuptools
+          python3 -m pip install --break-system-packages "cython<3.0" buildozer
 
       - name: Initialize buildozer.spec
         run: |
