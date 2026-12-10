@@ -25,6 +25,16 @@ jobs:
           python3 -m pip install --upgrade --break-system-packages pip wheel setuptools
           python3 -m pip install --break-system-packages "cython<3.0" buildozer virtualenv
 
+      - name: Prepare SDK build-tools and aidl
+        run: |
+          mkdir -p ~/.buildozer/android/platform/android-sdk
+          cp -rn /usr/local/lib/android/sdk/* ~/.buildozer/android/platform/android-sdk/ 2>/dev/null || true
+          AIDL_BIN=$(find /usr/local/lib/android/sdk ~/.buildozer -name "aidl" -type f 2>/dev/null | head -n 1)
+          echo "Found aidl: $AIDL_BIN"
+          if [ -n "$AIDL_BIN" ]; then
+            sudo ln -sf "$AIDL_BIN" /usr/local/bin/aidl
+          fi
+
       - name: Build APK
         run: buildozer android debug
 
