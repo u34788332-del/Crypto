@@ -17,6 +17,86 @@ Gx = 0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798
 Gy = 0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8
 B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
+# BIP39 standart kelime listesi internetten indirilir veya yedek listeyle üretilir
+BIP39_URL = "https://raw.githubusercontent.com/bitcoin/bips/master/bip-0039/english.txt"
+FALLBACK_WORDS = [
+    "abandon", "ability", "able", "about", "above", "absent", "absorb", "abstract",
+    "absurd", "abuse", "access", "accident", "account", "accuse", "achieve", "acid",
+    "acoustic", "acquire", "across", "act", "action", "actor", "actress", "actual",
+    "adapt", "add", "addict", "address", "adjust", "admit", "adult", "advance",
+    "advice", "aerobic", "affair", "afford", "afraid", "again", "age", "agent",
+    "agree", "ahead", "aim", "air", "airport", "aisle", "alarm", "album",
+    "alcohol", "alert", "alien", "all", "alley", "allow", "almost", "alone",
+    "alpha", "already", "also", "alter", "always", "amateur", "amazing", "among",
+    "amount", "amused", "analyst", "anchor", "ancient", "anger", "angle", "angry",
+    "animal", "ankle", "announce", "annual", "another", "answer", "antenna", "antique",
+    "anxiety", "any", "apart", "apology", "appear", "apple", "approve", "april",
+    "arch", "arctic", "area", "arena", "argue", "arm", "armed", "armor",
+    "army", "around", "arrange", "arrest", "arrive", "arrow", "art", "artefact",
+    "artist", "artwork", "ask", "aspect", "assault", "asset", "assist", "assume",
+    "asthma", "athlete", "atom", "attack", "attend", "attitude", "attract", "auction",
+    "audit", "august", "aunt", "author", "auto", "autumn", "average", "avocado",
+    "avoid", "awake", "aware", "away", "awesome", "awful", "awkward", "axis",
+    "baby", "bachelor", "bacon", "badge", "bag", "balance", "balcony", "ball",
+    "bamboo", "banana", "banner", "bar", "barely", "bargain", "barrel", "base",
+    "basic", "basket", "battle", "beach", "bean", "beauty", "because", "become",
+    "beef", "before", "begin", "behave", "behind", "believe", "below", "belt",
+    "bench", "benefit", "best", "betray", "better", "between", "beyond", "bicycle",
+    "bid", "bike", "bind", "biology", "bird", "birth", "bitter", "black",
+    "blade", "blame", "blanket", "blast", "bleak", "bless", "blind", "blood",
+    "blossom", "blouse", "blue", "blur", "blush", "board", "boat", "body",
+]
+
+WORDLIST_CACHE = None
+
+
+def _open_url(url: str, data: bytes = None, headers: dict = None, timeout: int = 8) -> str:
+    hdrs = {"User-Agent": "KeyCheckerPro/1.8"}
+    if headers:
+        hdrs.update(headers)
+    req = urllib.request.Request(url, data=data, headers=hdrs)
+    ctx = ssl.create_default_context()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+            return resp.read().decode("utf-8", errors="replace")
+    except Exception:
+        insecure_ctx = ssl._create_unverified_context()
+        with urllib.request.urlopen(req, timeout=timeout, context=insecure_ctx) as resp:
+            return resp.read().decode("utf-8", errors="replace")
+
+
+def get_bip39_wordlist() -> list:
+    global WORDLIST_CACHE
+    if WORDLIST_CACHE and len(WORDLIST_CACHE) == 2048:
+        return WORDLIST_CACHE
+    try:
+        raw = _open_url(BIP39_URL, timeout=5)
+        words = [w.strip() for w in raw.splitlines() if w.strip()]
+        if len(words) == 2048:
+            WORDLIST_CACHE = words
+            return words
+    except Exception:
+        pass
+    return FALLBACK_WORDS
+
+
+def generate_seed_phrase(word_count: int = 12) -> tuple:
+    words = get_bip39_wordlist()
+    entropy = os.urandom(16)  # 128-bit entropi -> 12 kelime
+    h = hashlib.sha256(entropy).digest()
+    bits = bin(int.from_bytes(entropy, "big"))[2:].zfill(128)
+    cs_bits = bin(int.from_bytes(h, "big"))[2:].zfill(256)[:4]
+    full_bits = bits + cs_bits
+
+    pool_len = len(words)
+    phrase_words = []
+    for i in range(word_count):
+        idx = int(full_bits[i * 11 : (i + 1) * 11], 2) % pool_len
+        phrase_words.append(words[idx])
+
+    seed_hex = hashlib.sha256(" ".join(phrase_words).encode("utf-8")).hexdigest()
+    return " ".join(phrase_words), seed_hex
+
 
 def b58encode(b: bytes) -> str:
     n = int.from_bytes(b, "big")
@@ -70,10 +150,10 @@ def scalar_mult(k: int):
 def keccak256(data: bytes) -> bytes:
     RC = [
         0x0000000000000001, 0x0000000000008082, 0x800000000000808A, 0x8000000080008000,
-        0x000000000000808B, 0x0000000080000001, 0x8000000080008081, 0x8000000000008009,
+        0x000000000000808B, 0x8000000000000001, 0x8000000080008081, 0x8000000000008009,
         0x000000000000008A, 0x0000000000000088, 0x0000000080008009, 0x000000008000000A,
         0x000000008000808B, 0x800000000000008B, 0x8000000000008089, 0x8000000000008003,
-        0x8000000000008002, 0x8000000000000080, 0x000000000000800A, 0x000000008000000A,
+        0x8000000000008002, 0x8000000000000080, 0x000000000000800A, 0x800000008000000A,
         0x8000000080008081, 0x8000000000008080, 0x0000000080000001, 0x8000000080008008,
     ]
     ROT = [
@@ -135,21 +215,6 @@ def derive_real_wallets(priv_hex: str) -> dict:
     }
 
 
-def _open_url(url: str, data: bytes = None, headers: dict = None, timeout: int = 8) -> str:
-    hdrs = {"User-Agent": "KeyCheckerPro/1.7"}
-    if headers:
-        hdrs.update(headers)
-    req = urllib.request.Request(url, data=data, headers=hdrs)
-    ctx = ssl.create_default_context()
-    try:
-        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
-            return resp.read().decode("utf-8", errors="replace")
-    except Exception:
-        insecure_ctx = ssl._create_unverified_context()
-        with urllib.request.urlopen(req, timeout=timeout, context=insecure_ctx) as resp:
-            return resp.read().decode("utf-8", errors="replace")
-
-
 def fetch_btc_balance(addr: str) -> str:
     raw = _open_url(f"https://blockstream.info/api/address/{addr}")
     data = json.loads(raw)
@@ -194,7 +259,7 @@ class KeyCheckerApp(App):
         root = BoxLayout(orientation="vertical", padding=14, spacing=10)
 
         title = Label(
-            text="KeyChecker Pro v1.7 - Gerçek Bakiye Tarayıcı",
+            text="KeyChecker Pro v1.8 - Seed Phrase & Bakiye",
             size_hint_y=None,
             height="38dp",
             font_size="16sp",
@@ -221,12 +286,22 @@ class KeyCheckerApp(App):
         btn_row.add_widget(self.clear_btn)
         root.add_widget(btn_row)
 
+        self.phrase_box = TextInput(
+            text="",
+            hint_text="12 kelimelik Seed Phrase burada gorunur...",
+            readonly=True,
+            size_hint_y=None,
+            height="72dp",
+            font_size="13sp",
+        )
+        root.add_widget(self.phrase_box)
+
         self.custom_addr = TextInput(
             text="",
-            hint_text="Test için kendi BTC / ETH / TRX adresini buraya yapıştır...",
+            hint_text="Test icin kendi BTC / ETH / TRX adresini buraya yapistir...",
             multiline=False,
             size_hint_y=None,
-            height="44dp",
+            height="42dp",
             font_size="13sp",
         )
         root.add_widget(self.custom_addr)
@@ -234,7 +309,7 @@ class KeyCheckerApp(App):
         self.status_lbl = Label(
             text="Hazir | Tarama: 0 | Bulunan: 0",
             size_hint_y=None,
-            height="30dp",
+            height="28dp",
             font_size="13sp",
         )
         root.add_widget(self.status_lbl)
@@ -245,7 +320,7 @@ class KeyCheckerApp(App):
             readonly=True,
             font_size="12sp",
             size_hint_y=None,
-            height="430dp",
+            height="390dp",
         )
         scroll.add_widget(self.output_box)
         root.add_widget(scroll)
@@ -256,11 +331,11 @@ class KeyCheckerApp(App):
         try:
             return fn(addr)
         except Exception as e:
-            return f"Hata ({type(e).__name__}: {str(e)[:45]})"
+            return f"Hata ({type(e).__name__})"
 
     def _tick(self, dt):
         self.scan_count += 1
-        priv_hex = os.urandom(32).hex()
+        phrase, priv_hex = generate_seed_phrase(12)
         w = derive_real_wallets(priv_hex)
         self.last_wallets = w
 
@@ -278,12 +353,14 @@ class KeyCheckerApp(App):
 
         lines = [
             f"=== Tarama #{self.scan_count} ===",
+            f"Seed Phrase: {phrase}",
             f"HEX: {priv_hex}",
             f"WIF: {w['WIF']}",
             f"BTC: {w['BTC']} -> {btc_res}",
             f"ETH: {w['ETH']} -> {eth_res}",
             f"TRX: {w['TRX']} -> {trx_res}",
         ]
+        self.phrase_box.text = phrase
         self.output_box.text = "\n".join(lines)
         self.status_lbl.text = f"Calisiyor | Tarama: {self.scan_count} | Bulunan: {self.found_count}"
 
@@ -296,7 +373,7 @@ class KeyCheckerApp(App):
                 res = self._safe_query(fetch_trx_balance, manual)
             else:
                 res = self._safe_query(fetch_btc_balance, manual)
-            self.output_box.text = f"Manuel Adres Kontrolü:\n{manual}\nSonuç: {res}"
+            self.output_box.text = f"Manuel Adres Kontrolu:\n{manual}\nSonuc: {res}"
             self.status_lbl.text = "Manuel bakiye sorgusu tamamlandi."
             return
 
@@ -309,7 +386,7 @@ class KeyCheckerApp(App):
         eth_res = self._safe_query(fetch_eth_balance, w["ETH"])
         trx_res = self._safe_query(fetch_trx_balance, w["TRX"])
         self.output_box.text = (
-            f"Son Cüzdan Bakiye Sorgusu:\n"
+            f"Son Cuzdan Bakiye Sorgusu:\n"
             f"BTC: {w['BTC']} -> {btc_res}\n"
             f"ETH: {w['ETH']} -> {eth_res}\n"
             f"TRX: {w['TRX']} -> {trx_res}"
@@ -330,6 +407,7 @@ class KeyCheckerApp(App):
     def clear_all(self, instance):
         self.scan_count = 0
         self.found_count = 0
+        self.phrase_box.text = ""
         self.custom_addr.text = ""
         self.output_box.text = ""
         self.status_lbl.text = "Temizlendi | Tarama: 0 | Bulunan: 0"
