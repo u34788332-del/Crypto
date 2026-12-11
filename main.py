@@ -1,7 +1,6 @@
 import hashlib
 import os
 import threading
-import time
 
 from kivy.app import App
 from kivy.clock import Clock
@@ -103,35 +102,42 @@ class AutoScannerApp(App):
         self._worker_thread = threading.Thread(target=self._loop_worker, daemon=True)
         self._worker_thread.start()
 
-    def on_stop(self, instance):
+    def on_stop(self, instance=None):
         self._stop_event.set()
-        self.start_btn.disabled = False
-        self.stop_btn.disabled = True
-        self.status_lbl.text = f"Durum: Durduruldu ({self._scan_count} tarama)"
+        if hasattr(self, "start_btn"):
+            self.start_btn.disabled = False
+        if hasattr(self, "stop_btn"):
+            self.stop_btn.disabled = True
+        if hasattr(self, "status_lbl"):
+            self.status_lbl.text = f"Durum: Durduruldu ({self._scan_count} tarama)"
 
     def _loop_worker(self):
-        while not self._stop_event.is_set():
-            self._scan_count += 1
-            seed_hex = generate_candidate_hex()
-            addrs = derive_sample_addresses(seed_hex)
-            lines = [
-                f"Tarama #{self._scan_count}",
-                f"HEX: {seed_hex}",
-                f"BTC: {addrs['BTC']}",
-                f"ETH: {addrs['ETH']}",
-                f"TRX: {addrs['TRX']}",
-                f"SOL: {addrs['SOL']}",
-                f"LTC: {addrs['LTC']}",
-                f"DOGE: {addrs['DOGE']}",
-                f"XRP: {addrs['XRP']}",
-            ]
-            summary = "\n".join(lines)
-            Clock.schedule_once(
-                lambda dt, s=seed_hex, txt=summary, c=self._scan_count: self._update_ui(s, txt, c),
-                0,
-            )
-            if self._stop_event.wait(0.6):
-                break
+        try:
+            while not self._stop_event.is_set():
+                self._scan_count += 1
+                seed_hex = generate_candidate_hex()
+                addrs = derive_sample_addresses(seed_hex)
+                lines = [
+                    f"Tarama #{self._scan_count}",
+                    f"HEX: {seed_hex}",
+                    f"BTC: {addrs['BTC']}",
+                    f"ETH: {addrs['ETH']}",
+                    f"TRX: {addrs['TRX']}",
+                    f"SOL: {addrs['SOL']}",
+                    f"LTC: {addrs['LTC']}",
+                    f"DOGE: {addrs['DOGE']}",
+                    f"XRP: {addrs['XRP']}",
+                ]
+                summary = "\n".join(lines)
+                Clock.schedule_once(
+                    lambda dt, s=seed_hex, txt=summary, c=self._scan_count: self._update_ui(s, txt, c),
+                    0,
+                )
+                if self._stop_event.wait(0.6):
+                    break
+        except Exception as exc:
+            msg = f"Hata: {exc}"
+            Clock.schedule_once(lambda dt, m=msg: setattr(self.status_lbl, "text", m), 0)
 
     def _update_ui(self, seed_hex: str, summary: str, count: int):
         self.seed_box.text = seed_hex
@@ -145,9 +151,6 @@ class AutoScannerApp(App):
         self.output_box.text = ""
         state = "Çalışıyor" if not self._stop_event.is_set() and self.start_btn.disabled else "Beklemede"
         self.status_lbl.text = f"Durum: {state} (0 tarama)"
-
-    def on_stop_app(self):
-        self._stop_event.set()
 
 
 if __name__ == "__main__":
