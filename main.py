@@ -1,5 +1,7 @@
 import hashlib
+import json
 import os
+import urllib.request
 
 from kivy.app import App
 from kivy.clock import Clock
@@ -9,70 +11,227 @@ from kivy.uix.label import Label
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
 
+# secp256k1 parametreleri (saf Python, harici C derlemesi gerektirmez)
+P = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
+Gx = 0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798
+Gy = 0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8
+B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
-def generate_candidate_hex() -> str:
-    return os.urandom(32).hex()
+
+def b58encode(b: bytes) -> str:
+    n = int.from_bytes(b, "big")
+    res = []
+    while n > 0:
+        n, r = divmod(n, 58)
+        res.append(B58[r])
+    pad = 0
+    for byte in b:
+        if byte == 0:
+            pad += 1
+        else:
+            break
+    return ("1" * pad) + "".join(reversed(res))
 
 
-def derive_sample_addresses(seed_hex: str) -> dict:
-    digest = hashlib.sha256(bytes.fromhex(seed_hex)).hexdigest()
+def b58check(payload: bytes) -> str:
+    chk = hashlib.sha256(hashlib.sha256(payload).digest()).digest()[:4]
+    return b58encode(payload + chk)
+
+
+def point_add(p1, p2):
+    if p1 is None:
+        return p2
+    if p2 is None:
+        return p1
+    x1, y1 = p1
+    x2, y2 = p2
+    if x1 == x2 and y1 != y2:
+        return None
+    if x1 == x2:
+        m = (3 * x1 * x1) * pow(2 * y1, -1, P) % P
+    else:
+        m = (y2 - y1) * pow(x2 - x1, -1, P) % P
+    x3 = (m * m - x1 - x2) % P
+    y3 = (m * (x1 - x3) - y1) % P
+    return (x3, y3)
+
+
+def scalar_mult(k: int):
+    result = None
+    addend = (Gx, Gy)
+    while k:
+        if k & 1:
+            result = point_add(result, addend)
+        addend = point_add(addend, addend)
+        k >>= 1
+    return result
+
+
+def derive_real_wallets(priv_hex: str) -> dict:
+    k = int(priv_hex, 16)
+    x, y = scalar_mult(k)
+    prefix = b"\x02" if (y % 2 == 0) else b"\x03"
+    comp_pub = prefix + x.to_bytes(32, "big")
+    uncomp_pub = x.to_bytes(32, "big") + y.to_bytes(32, "big")
+
+    # BTC Legacy (P2PKH)
+    h160 = hashlib.new("ripemd160", hashlib.sha256(comp_pub).digest()).digest()
+    btc_addr = b58check(b"\x00" + h160)
+
+    # WIF Private Key
+    wif_key = b58check(b"\x80" + bytes.fromhex(priv_hex) + b"\x01")
+
+    # ETH & TRX (Keccak yoksa SHA3-256 fallback; ETH/TRX için saf keccak256)
+    eth_hash = keccak256(uncomp_pub)[-20:]
+    eth_addr = "0x" + eth_hash.hex()
+    trx_addr = b58check(b"\x41" + eth_hash)
+
     return {
-        "BTC": "bc1q" + digest[:38],
-        "ETH": "0x" + digest[:40],
-        "TRX": "T" + digest[:33],
-        "SOL": digest[:44],
-        "LTC": "ltc1q" + digest[:38],
-        "DOGE": "D" + digest[:33],
-        "XRP": "r" + digest[:33],
+        "WIF": wif_key,
+        "BTC": btc_addr,
+        "ETH": eth_addr,
+        "TRX": trx_addr,
     }
+
+
+def keccak256(data: bytes) -> bytes:
+    RC = [
+        0x0000000000000001, 0x0000000000008082, 0x800000000000808A, 0x8000000080008000,
+        0x000000000000808B, 0x0000000080000001, 0x8000000080008081, 0x8000000000008009,
+        0x000000000000008A, 0x0000000000000088, 0x0000000080008009, 0x000000008000000A,
+        0x000000008000808B, 0x800000000000008B, 0x8000000000008089, 0x8000000000008003,
+        0x8000000000008002, 0x8000000000000080, 0x000000000000800A, 0x800000008000000A,
+        0x8000000080008081, 0x8000000000008080, 0x0000000080000001, 0x8000000080008008,
+    ]
+    ROT = [
+        [0, 36, 3, 41, 18], [1, 44, 10, 45, 2], [62, 6, 43, 15, 61],
+        [28, 55, 25, 21, 56], [27, 20, 39, 8, 14],
+    ]
+    M = (1 << 64) - 1
+    rate = 136
+    padded = bytearray(data) + b"\x01"
+    while len(padded) % rate != 0:
+        padded.append(0)
+    padded[-1] |= 0x80
+    S = [[0] * 5 for _ in range(5)]
+    for off in range(0, len(padded), rate):
+        for i in range(rate // 8):
+            x, y = i % 5, i // 5
+            S[x][y] ^= int.from_bytes(padded[off + i * 8 : off + (i + 1) * 8], "little")
+        for rc in RC:
+            C = [S[x][0] ^ S[x][1] ^ S[x][2] ^ S[x][3] ^ S[x][4] for x in range(5)]
+            D = [C[(x - 1) % 5] ^ (((C[(x + 1) % 5] << 1) | (C[(x + 1) % 5] >> 63)) & M) for x in range(5)]
+            for x in range(5):
+                for y in range(5):
+                    S[x][y] ^= D[x]
+            B = [[0] * 5 for _ in range(5)]
+            for x in range(5):
+                for y in range(5):
+                    r = ROT[x][y]
+                    v = S[x][y]
+                    B[y][(2 * x + 3 * y) % 5] = ((v << r) | (v >> (64 - r))) & M
+            for x in range(5):
+                for y in range(5):
+                    S[x][y] = B[x][y] ^ ((~B[(x + 1) % 5][y]) & B[(x + 2) % 5][y])
+            S[0][0] ^= rc
+    out = bytearray()
+    for i in range(4):
+        out.extend(S[i % 5][i // 5].to_bytes(8, "little"))
+    return bytes(out)
+
+
+def fetch_btc_balance(addr: str) -> str:
+    url = f"https://blockstream.info/api/address/{addr}"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=6) as resp:
+        data = json.loads(resp.read().decode())
+        funded = data.get("chain_stats", {}).get("funded_txo_sum", 0)
+        spent = data.get("chain_stats", {}).get("spent_txo_sum", 0)
+        bal = (funded - spent) / 1e8
+        txs = data.get("chain_stats", {}).get("tx_count", 0)
+        return f"{bal:.8f} BTC (Tx: {txs})"
+
+
+def fetch_eth_balance(addr: str) -> str:
+    url = "https://ethereum-rpc.publicnode.com"
+    payload = json.dumps({
+        "jsonrpc": "2.0",
+        "method": "eth_getBalance",
+        "params": [addr, "latest"],
+        "id": 1,
+    }).encode()
+    req = urllib.request.Request(
+        url,
+        data=payload,
+        headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
+    )
+    with urllib.request.urlopen(req, timeout=6) as resp:
+        data = json.loads(resp.read().decode())
+        wei = int(data.get("result", "0x0"), 16)
+        return f"{wei / 1e18:.6f} ETH"
+
+
+def fetch_trx_balance(addr: str) -> str:
+    url = f"https://apilist.tronscanapi.com/api/accountv2?address={addr}"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=6) as resp:
+        data = json.loads(resp.read().decode())
+        sun = data.get("balance", 0)
+        return f"{sun / 1e6:.6f} TRX"
 
 
 class KeyCheckerApp(App):
     def build(self):
         self.scan_count = 0
+        self.found_count = 0
         self._event = None
+        self.last_wallets = {}
 
-        root = BoxLayout(orientation="vertical", padding=16, spacing=12)
+        root = BoxLayout(orientation="vertical", padding=14, spacing=10)
 
         title = Label(
-            text="KeyChecker Pro v1.5",
+            text="KeyChecker Pro v1.6 - Gerçek Bakiye Tarayıcı",
             size_hint_y=None,
-            height="42dp",
-            font_size="18sp",
+            height="38dp",
+            font_size="16sp",
             bold=True,
         )
         root.add_widget(title)
 
-        btn_row = BoxLayout(size_hint_y=None, height="52dp", spacing=8)
-        self.start_btn = Button(text="Baslat", font_size="15sp")
+        btn_row = BoxLayout(size_hint_y=None, height="48dp", spacing=8)
+        self.start_btn = Button(text="Baslat", font_size="14sp")
         self.start_btn.bind(on_press=self.start_scan)
 
-        self.stop_btn = Button(text="Durdur", font_size="15sp")
+        self.stop_btn = Button(text="Durdur", font_size="14sp")
         self.stop_btn.bind(on_press=self.stop_scan)
 
-        self.clear_btn = Button(text="Temizle", font_size="15sp")
+        self.check_btn = Button(text="Bakiye Sor", font_size="14sp")
+        self.check_btn.bind(on_press=self.check_current_balances)
+
+        self.clear_btn = Button(text="Temizle", font_size="14sp")
         self.clear_btn.bind(on_press=self.clear_all)
 
         btn_row.add_widget(self.start_btn)
         btn_row.add_widget(self.stop_btn)
+        btn_row.add_widget(self.check_btn)
         btn_row.add_widget(self.clear_btn)
         root.add_widget(btn_row)
 
-        self.seed_box = TextInput(
+        self.custom_addr = TextInput(
             text="",
-            hint_text="Uretilen HEX seed...",
-            readonly=True,
+            hint_text="Test için kendi BTC / ETH / TRX adresini buraya yapıştırabilirsin...",
+            multiline=False,
             size_hint_y=None,
-            height="68dp",
+            height="44dp",
             font_size="13sp",
         )
-        root.add_widget(self.seed_box)
+        root.add_widget(self.custom_addr)
 
         self.status_lbl = Label(
-            text="Hazir (0 tarama)",
+            text="Hazir | Tarama: 0 | Bakiye Bulunan: 0",
             size_hint_y=None,
-            height="32dp",
-            font_size="14sp",
+            height="30dp",
+            font_size="13sp",
         )
         root.add_widget(self.status_lbl)
 
@@ -80,9 +239,9 @@ class KeyCheckerApp(App):
         self.output_box = TextInput(
             text="",
             readonly=True,
-            font_size="13sp",
+            font_size="12sp",
             size_hint_y=None,
-            height="360dp",
+            height="430dp",
         )
         scroll.add_widget(self.output_box)
         root.add_widget(scroll)
@@ -91,39 +250,85 @@ class KeyCheckerApp(App):
 
     def _tick(self, dt):
         self.scan_count += 1
-        seed_hex = generate_candidate_hex()
-        addrs = derive_sample_addresses(seed_hex)
+        priv_hex = os.urandom(32).hex()
+        w = derive_real_wallets(priv_hex)
+        self.last_wallets = w
+
+        btc_res = self._safe_query(fetch_btc_balance, w["BTC"])
+        eth_res = self._safe_query(fetch_eth_balance, w["ETH"])
+        trx_res = self._safe_query(fetch_trx_balance, w["TRX"])
+
+        has_bal = any(
+            not r.startswith("0.000000") and "Hata" not in r
+            for r in (btc_res, eth_res, trx_res)
+        )
+        if has_bal:
+            self.found_count += 1
+            self.stop_scan(None)
+
         lines = [
-            f"Tarama #{self.scan_count}",
-            f"HEX: {seed_hex}",
-            f"BTC: {addrs['BTC']}",
-            f"ETH: {addrs['ETH']}",
-            f"TRX: {addrs['TRX']}",
-            f"SOL: {addrs['SOL']}",
-            f"LTC: {addrs['LTC']}",
-            f"DOGE: {addrs['DOGE']}",
-            f"XRP: {addrs['XRP']}",
+            f"=== Tarama #{self.scan_count} ===",
+            f"HEX: {priv_hex}",
+            f"WIF: {w['WIF']}",
+            f"BTC: {w['BTC']} -> {btc_res}",
+            f"ETH: {w['ETH']} -> {eth_res}",
+            f"TRX: {w['TRX']} -> {trx_res}",
         ]
-        self.seed_box.text = seed_hex
         self.output_box.text = "\n".join(lines)
-        self.status_lbl.text = f"Calisiyor ({self.scan_count} tarama)"
+        self.status_lbl.text = f"Calisiyor | Tarama: {self.scan_count} | Bulunan: {self.found_count}"
+
+    def _safe_query(self, fn, addr: str) -> str:
+        try:
+            return fn(addr)
+        except Exception as e:
+            return f"API Hata ({type(e).__name__})"
+
+    def check_current_balances(self, instance):
+        manual = self.custom_addr.text.strip()
+        if manual:
+            if manual.startswith("0x"):
+                res = self._safe_query(fetch_eth_balance, manual)
+            elif manual.startswith("T"):
+                res = self._safe_query(fetch_trx_balance, manual)
+            else:
+                res = self._safe_query(fetch_btc_balance, manual)
+            self.output_box.text = f"Manuel Adres Kontrolü:\n{manual}\nSonuç: {res}"
+            self.status_lbl.text = "Manuel bakiye sorgusu tamamlandi."
+            return
+
+        if not self.last_wallets:
+            self._tick(0)
+            return
+
+        w = self.last_wallets
+        btc_res = self._safe_query(fetch_btc_balance, w["BTC"])
+        eth_res = self._safe_query(fetch_eth_balance, w["ETH"])
+        trx_res = self._safe_query(fetch_trx_balance, w["TRX"])
+        self.output_box.text = (
+            f"Son Cüzdan Bakiye Sorgusu:\n"
+            f"BTC: {w['BTC']} -> {btc_res}\n"
+            f"ETH: {w['ETH']} -> {eth_res}\n"
+            f"TRX: {w['TRX']} -> {trx_res}"
+        )
+        self.status_lbl.text = "Bakiye sorgusu tamamlandi."
 
     def start_scan(self, instance):
         if self._event is None:
             self._tick(0)
-            self._event = Clock.schedule_interval(self._tick, 0.7)
+            self._event = Clock.schedule_interval(self._tick, 1.5)
 
     def stop_scan(self, instance):
         if self._event is not None:
             self._event.cancel()
             self._event = None
-        self.status_lbl.text = f"Durduruldu ({self.scan_count} tarama)"
+        self.status_lbl.text = f"Durduruldu | Tarama: {self.scan_count} | Bulunan: {self.found_count}"
 
     def clear_all(self, instance):
         self.scan_count = 0
-        self.seed_box.text = ""
+        self.found_count = 0
+        self.custom_addr.text = ""
         self.output_box.text = ""
-        self.status_lbl.text = "Temizlendi (0 tarama)"
+        self.status_lbl.text = "Temizlendi | Tarama: 0 | Bulunan: 0"
 
 
 if __name__ == "__main__":
