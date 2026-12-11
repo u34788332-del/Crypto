@@ -16,5 +16,5 @@ android.build_tools_version = 33.0.2
 android.accept_sdk_license = True
 android.archs = arm64-v8a
 [buildozer]
-log_level = 1
+log_level = 2
 warn_on_root = 1
