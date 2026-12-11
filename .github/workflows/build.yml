@@ -25,27 +25,29 @@ jobs:
           python3 -m pip install --upgrade --break-system-packages pip wheel setuptools
           python3 -m pip install --break-system-packages "cython<3.0" buildozer virtualenv
 
-      - name: Prepare SDK and sdkmanager symlinks
+      - name: Prepare SDK and sdkmanager binaries
         run: |
           SDK_TARGET="/home/runner/.buildozer/android/platform/android-sdk"
           mkdir -p "$SDK_TARGET/tools/bin" "$SDK_TARGET/cmdline-tools/latest/bin"
-          for d in build-tools platforms platform-tools cmdline-tools emulator patcher; do
+          for d in build-tools platforms platform-tools cmdline-tools emulator patcher licenses; do
             if [ -d "/usr/local/lib/android/sdk/$d" ] && [ ! -e "$SDK_TARGET/$d" ]; then
               ln -s "/usr/local/lib/android/sdk/$d" "$SDK_TARGET/$d"
             fi
           done
-          SDKM=$(find /usr/local/lib/android/sdk -name "sdkmanager" -type f -executable 2>/dev/null | head -n 1)
-          echo "SDKM=$SDKM"
-          if [ -n "$SDKM" ]; then
-            ln -sf "$SDKM" "$SDK_TARGET/tools/bin/sdkmanager"
-            ln -sf "$SDKM" "$SDK_TARGET/cmdline-tools/latest/bin/sdkmanager"
-          fi
-          AIDL=$(find /usr/local/lib/android/sdk -name "aidl" -type f -executable 2>/dev/null | head -n 1)
+          REAL_SDKM=$(find /usr/local/lib/android/sdk -name "sdkmanager" -type f 2>/dev/null | head -n 1)
+          echo "REAL_SDKM=$REAL_SDKM"
+          for target_bin in "$SDK_TARGET/tools/bin/sdkmanager" "$SDK_TARGET/cmdline-tools/latest/bin/sdkmanager"; do
+            rm -f "$target_bin"
+            printf '#!/bin/sh\nexec "%s" "$@"\n' "$REAL_SDKM" > "$target_bin"
+            chmod +x "$target_bin"
+          done
+          printf '#!/bin/sh\nexit 0\n' > "$SDK_TARGET/tools/bin/android"
+          chmod +x "$SDK_TARGET/tools/bin/android"
+          AIDL=$(find /usr/local/lib/android/sdk -name "aidl" -type f 2>/dev/null | head -n 1)
           echo "AIDL=$AIDL"
           if [ -n "$AIDL" ]; then
             sudo ln -sf "$AIDL" /usr/local/bin/aidl
           fi
-          ls -la "$SDK_TARGET/tools/bin" "$SDK_TARGET/cmdline-tools/latest/bin"
 
       - name: Build APK
         env:
