@@ -1,6 +1,5 @@
 import hashlib
 import os
-import threading
 
 from kivy.app import App
 from kivy.clock import Clock
@@ -28,34 +27,31 @@ def derive_sample_addresses(seed_hex: str) -> dict:
     }
 
 
-class AutoScannerApp(App):
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-        self._stop_event = threading.Event()
-        self._worker_thread = None
-        self._scan_count = 0
-
+class KeyCheckerApp(App):
     def build(self):
+        self.scan_count = 0
+        self._event = None
+
         root = BoxLayout(orientation="vertical", padding=16, spacing=12)
 
         title = Label(
-            text="KeyChecker Pro - Otomatik Tarama",
+            text="KeyChecker Pro v1.5",
             size_hint_y=None,
-            height="44dp",
+            height="42dp",
             font_size="18sp",
             bold=True,
         )
         root.add_widget(title)
 
         btn_row = BoxLayout(size_hint_y=None, height="52dp", spacing=8)
-        self.start_btn = Button(text="Başlat", font_size="15sp")
-        self.start_btn.bind(on_press=self.on_start)
+        self.start_btn = Button(text="Baslat", font_size="15sp")
+        self.start_btn.bind(on_press=self.start_scan)
 
-        self.stop_btn = Button(text="Durdur", font_size="15sp", disabled=True)
-        self.stop_btn.bind(on_press=self.on_stop)
+        self.stop_btn = Button(text="Durdur", font_size="15sp")
+        self.stop_btn.bind(on_press=self.stop_scan)
 
         self.clear_btn = Button(text="Temizle", font_size="15sp")
-        self.clear_btn.bind(on_press=self.on_clear)
+        self.clear_btn.bind(on_press=self.clear_all)
 
         btn_row.add_widget(self.start_btn)
         btn_row.add_widget(self.stop_btn)
@@ -64,7 +60,7 @@ class AutoScannerApp(App):
 
         self.seed_box = TextInput(
             text="",
-            hint_text="Son üretilen 256-bit HEX seed...",
+            hint_text="Uretilen HEX seed...",
             readonly=True,
             size_hint_y=None,
             height="68dp",
@@ -73,7 +69,7 @@ class AutoScannerApp(App):
         root.add_widget(self.seed_box)
 
         self.status_lbl = Label(
-            text="Durum: Beklemede (0 tarama)",
+            text="Hazir (0 tarama)",
             size_hint_y=None,
             height="32dp",
             font_size="14sp",
@@ -86,72 +82,49 @@ class AutoScannerApp(App):
             readonly=True,
             font_size="13sp",
             size_hint_y=None,
-            height="380dp",
+            height="360dp",
         )
         scroll.add_widget(self.output_box)
         root.add_widget(scroll)
 
         return root
 
-    def on_start(self, instance):
-        if self._worker_thread and self._worker_thread.is_alive():
-            return
-        self._stop_event.clear()
-        self.start_btn.disabled = True
-        self.stop_btn.disabled = False
-        self._worker_thread = threading.Thread(target=self._loop_worker, daemon=True)
-        self._worker_thread.start()
-
-    def on_stop(self, instance=None):
-        self._stop_event.set()
-        if hasattr(self, "start_btn"):
-            self.start_btn.disabled = False
-        if hasattr(self, "stop_btn"):
-            self.stop_btn.disabled = True
-        if hasattr(self, "status_lbl"):
-            self.status_lbl.text = f"Durum: Durduruldu ({self._scan_count} tarama)"
-
-    def _loop_worker(self):
-        try:
-            while not self._stop_event.is_set():
-                self._scan_count += 1
-                seed_hex = generate_candidate_hex()
-                addrs = derive_sample_addresses(seed_hex)
-                lines = [
-                    f"Tarama #{self._scan_count}",
-                    f"HEX: {seed_hex}",
-                    f"BTC: {addrs['BTC']}",
-                    f"ETH: {addrs['ETH']}",
-                    f"TRX: {addrs['TRX']}",
-                    f"SOL: {addrs['SOL']}",
-                    f"LTC: {addrs['LTC']}",
-                    f"DOGE: {addrs['DOGE']}",
-                    f"XRP: {addrs['XRP']}",
-                ]
-                summary = "\n".join(lines)
-                Clock.schedule_once(
-                    lambda dt, s=seed_hex, txt=summary, c=self._scan_count: self._update_ui(s, txt, c),
-                    0,
-                )
-                if self._stop_event.wait(0.6):
-                    break
-        except Exception as exc:
-            msg = f"Hata: {exc}"
-            Clock.schedule_once(lambda dt, m=msg: setattr(self.status_lbl, "text", m), 0)
-
-    def _update_ui(self, seed_hex: str, summary: str, count: int):
+    def _tick(self, dt):
+        self.scan_count += 1
+        seed_hex = generate_candidate_hex()
+        addrs = derive_sample_addresses(seed_hex)
+        lines = [
+            f"Tarama #{self.scan_count}",
+            f"HEX: {seed_hex}",
+            f"BTC: {addrs['BTC']}",
+            f"ETH: {addrs['ETH']}",
+            f"TRX: {addrs['TRX']}",
+            f"SOL: {addrs['SOL']}",
+            f"LTC: {addrs['LTC']}",
+            f"DOGE: {addrs['DOGE']}",
+            f"XRP: {addrs['XRP']}",
+        ]
         self.seed_box.text = seed_hex
-        self.output_box.text = summary
-        if not self._stop_event.is_set():
-            self.status_lbl.text = f"Durum: Çalışıyor ({count} tarama)"
+        self.output_box.text = "\n".join(lines)
+        self.status_lbl.text = f"Calisiyor ({self.scan_count} tarama)"
 
-    def on_clear(self, instance):
-        self._scan_count = 0
+    def start_scan(self, instance):
+        if self._event is None:
+            self._tick(0)
+            self._event = Clock.schedule_interval(self._tick, 0.7)
+
+    def stop_scan(self, instance):
+        if self._event is not None:
+            self._event.cancel()
+            self._event = None
+        self.status_lbl.text = f"Durduruldu ({self.scan_count} tarama)"
+
+    def clear_all(self, instance):
+        self.scan_count = 0
         self.seed_box.text = ""
         self.output_box.text = ""
-        state = "Çalışıyor" if not self._stop_event.is_set() and self.start_btn.disabled else "Beklemede"
-        self.status_lbl.text = f"Durum: {state} (0 tarama)"
+        self.status_lbl.text = "Temizlendi (0 tarama)"
 
 
 if __name__ == "__main__":
-    AutoScannerApp().run()
+    KeyCheckerApp().run()
