@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import ssl
 import urllib.request
 
 from kivy.app import App
@@ -11,7 +12,6 @@ from kivy.uix.label import Label
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
 
-# secp256k1 parametreleri (saf Python, harici C derlemesi gerektirmez)
 P = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
 Gx = 0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798
 Gy = 0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8
@@ -67,40 +67,13 @@ def scalar_mult(k: int):
     return result
 
 
-def derive_real_wallets(priv_hex: str) -> dict:
-    k = int(priv_hex, 16)
-    x, y = scalar_mult(k)
-    prefix = b"\x02" if (y % 2 == 0) else b"\x03"
-    comp_pub = prefix + x.to_bytes(32, "big")
-    uncomp_pub = x.to_bytes(32, "big") + y.to_bytes(32, "big")
-
-    # BTC Legacy (P2PKH)
-    h160 = hashlib.new("ripemd160", hashlib.sha256(comp_pub).digest()).digest()
-    btc_addr = b58check(b"\x00" + h160)
-
-    # WIF Private Key
-    wif_key = b58check(b"\x80" + bytes.fromhex(priv_hex) + b"\x01")
-
-    # ETH & TRX (Keccak yoksa SHA3-256 fallback; ETH/TRX için saf keccak256)
-    eth_hash = keccak256(uncomp_pub)[-20:]
-    eth_addr = "0x" + eth_hash.hex()
-    trx_addr = b58check(b"\x41" + eth_hash)
-
-    return {
-        "WIF": wif_key,
-        "BTC": btc_addr,
-        "ETH": eth_addr,
-        "TRX": trx_addr,
-    }
-
-
 def keccak256(data: bytes) -> bytes:
     RC = [
         0x0000000000000001, 0x0000000000008082, 0x800000000000808A, 0x8000000080008000,
         0x000000000000808B, 0x0000000080000001, 0x8000000080008081, 0x8000000000008009,
         0x000000000000008A, 0x0000000000000088, 0x0000000080008009, 0x000000008000000A,
         0x000000008000808B, 0x800000000000008B, 0x8000000000008089, 0x8000000000008003,
-        0x8000000000008002, 0x8000000000000080, 0x000000000000800A, 0x800000008000000A,
+        0x8000000000008002, 0x8000000000000080, 0x000000000000800A, 0x000000008000000A,
         0x8000000080008081, 0x8000000000008080, 0x0000000080000001, 0x8000000080008008,
     ]
     ROT = [
@@ -140,44 +113,75 @@ def keccak256(data: bytes) -> bytes:
     return bytes(out)
 
 
+def derive_real_wallets(priv_hex: str) -> dict:
+    k = int(priv_hex, 16)
+    x, y = scalar_mult(k)
+    prefix = b"\x02" if (y % 2 == 0) else b"\x03"
+    comp_pub = prefix + x.to_bytes(32, "big")
+    uncomp_pub = x.to_bytes(32, "big") + y.to_bytes(32, "big")
+
+    h160 = hashlib.new("ripemd160", hashlib.sha256(comp_pub).digest()).digest()
+    btc_addr = b58check(b"\x00" + h160)
+    wif_key = b58check(b"\x80" + bytes.fromhex(priv_hex) + b"\x01")
+    eth_hash = keccak256(uncomp_pub)[-20:]
+    eth_addr = "0x" + eth_hash.hex()
+    trx_addr = b58check(b"\x41" + eth_hash)
+
+    return {
+        "WIF": wif_key,
+        "BTC": btc_addr,
+        "ETH": eth_addr,
+        "TRX": trx_addr,
+    }
+
+
+def _open_url(url: str, data: bytes = None, headers: dict = None, timeout: int = 8) -> str:
+    hdrs = {"User-Agent": "KeyCheckerPro/1.7"}
+    if headers:
+        hdrs.update(headers)
+    req = urllib.request.Request(url, data=data, headers=hdrs)
+    ctx = ssl.create_default_context()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+            return resp.read().decode("utf-8", errors="replace")
+    except Exception:
+        insecure_ctx = ssl._create_unverified_context()
+        with urllib.request.urlopen(req, timeout=timeout, context=insecure_ctx) as resp:
+            return resp.read().decode("utf-8", errors="replace")
+
+
 def fetch_btc_balance(addr: str) -> str:
-    url = f"https://blockstream.info/api/address/{addr}"
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=6) as resp:
-        data = json.loads(resp.read().decode())
-        funded = data.get("chain_stats", {}).get("funded_txo_sum", 0)
-        spent = data.get("chain_stats", {}).get("spent_txo_sum", 0)
-        bal = (funded - spent) / 1e8
-        txs = data.get("chain_stats", {}).get("tx_count", 0)
-        return f"{bal:.8f} BTC (Tx: {txs})"
+    raw = _open_url(f"https://blockstream.info/api/address/{addr}")
+    data = json.loads(raw)
+    funded = data.get("chain_stats", {}).get("funded_txo_sum", 0)
+    spent = data.get("chain_stats", {}).get("spent_txo_sum", 0)
+    bal = (funded - spent) / 1e8
+    txs = data.get("chain_stats", {}).get("tx_count", 0)
+    return f"{bal:.8f} BTC (Tx: {txs})"
 
 
 def fetch_eth_balance(addr: str) -> str:
-    url = "https://ethereum-rpc.publicnode.com"
     payload = json.dumps({
         "jsonrpc": "2.0",
         "method": "eth_getBalance",
         "params": [addr, "latest"],
         "id": 1,
-    }).encode()
-    req = urllib.request.Request(
-        url,
+    }).encode("utf-8")
+    raw = _open_url(
+        "https://ethereum-rpc.publicnode.com",
         data=payload,
-        headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
+        headers={"Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(req, timeout=6) as resp:
-        data = json.loads(resp.read().decode())
-        wei = int(data.get("result", "0x0"), 16)
-        return f"{wei / 1e18:.6f} ETH"
+    data = json.loads(raw)
+    wei = int(data.get("result", "0x0"), 16)
+    return f"{wei / 1e18:.6f} ETH"
 
 
 def fetch_trx_balance(addr: str) -> str:
-    url = f"https://apilist.tronscanapi.com/api/accountv2?address={addr}"
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=6) as resp:
-        data = json.loads(resp.read().decode())
-        sun = data.get("balance", 0)
-        return f"{sun / 1e6:.6f} TRX"
+    raw = _open_url(f"https://apilist.tronscanapi.com/api/accountv2?address={addr}")
+    data = json.loads(raw)
+    sun = data.get("balance", 0)
+    return f"{sun / 1e6:.6f} TRX"
 
 
 class KeyCheckerApp(App):
@@ -190,7 +194,7 @@ class KeyCheckerApp(App):
         root = BoxLayout(orientation="vertical", padding=14, spacing=10)
 
         title = Label(
-            text="KeyChecker Pro v1.6 - Gerçek Bakiye Tarayıcı",
+            text="KeyChecker Pro v1.7 - Gerçek Bakiye Tarayıcı",
             size_hint_y=None,
             height="38dp",
             font_size="16sp",
@@ -219,7 +223,7 @@ class KeyCheckerApp(App):
 
         self.custom_addr = TextInput(
             text="",
-            hint_text="Test için kendi BTC / ETH / TRX adresini buraya yapıştırabilirsin...",
+            hint_text="Test için kendi BTC / ETH / TRX adresini buraya yapıştır...",
             multiline=False,
             size_hint_y=None,
             height="44dp",
@@ -228,7 +232,7 @@ class KeyCheckerApp(App):
         root.add_widget(self.custom_addr)
 
         self.status_lbl = Label(
-            text="Hazir | Tarama: 0 | Bakiye Bulunan: 0",
+            text="Hazir | Tarama: 0 | Bulunan: 0",
             size_hint_y=None,
             height="30dp",
             font_size="13sp",
@@ -247,6 +251,12 @@ class KeyCheckerApp(App):
         root.add_widget(scroll)
 
         return root
+
+    def _safe_query(self, fn, addr: str) -> str:
+        try:
+            return fn(addr)
+        except Exception as e:
+            return f"Hata ({type(e).__name__}: {str(e)[:45]})"
 
     def _tick(self, dt):
         self.scan_count += 1
@@ -276,12 +286,6 @@ class KeyCheckerApp(App):
         ]
         self.output_box.text = "\n".join(lines)
         self.status_lbl.text = f"Calisiyor | Tarama: {self.scan_count} | Bulunan: {self.found_count}"
-
-    def _safe_query(self, fn, addr: str) -> str:
-        try:
-            return fn(addr)
-        except Exception as e:
-            return f"API Hata ({type(e).__name__})"
 
     def check_current_balances(self, instance):
         manual = self.custom_addr.text.strip()
@@ -315,7 +319,7 @@ class KeyCheckerApp(App):
     def start_scan(self, instance):
         if self._event is None:
             self._tick(0)
-            self._event = Clock.schedule_interval(self._tick, 1.5)
+            self._event = Clock.schedule_interval(self._tick, 3.5)
 
     def stop_scan(self, instance):
         if self._event is not None:
