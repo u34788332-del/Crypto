@@ -1,6 +1,7 @@
 import hashlib
 import os
 import threading
+import time
 
 from kivy.app import App
 from kivy.clock import Clock
@@ -28,12 +29,18 @@ def derive_sample_addresses(seed_hex: str) -> dict:
     }
 
 
-class SeedScannerApp(App):
+class AutoScannerApp(App):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._stop_event = threading.Event()
+        self._worker_thread = None
+        self._scan_count = 0
+
     def build(self):
         root = BoxLayout(orientation="vertical", padding=16, spacing=12)
 
         title = Label(
-            text="KeyChecker Pro - Seed & Adres Üreteci",
+            text="KeyChecker Pro - Otomatik Tarama",
             size_hint_y=None,
             height="44dp",
             font_size="18sp",
@@ -41,29 +48,33 @@ class SeedScannerApp(App):
         )
         root.add_widget(title)
 
-        btn_row = BoxLayout(size_hint_y=None, height="52dp", spacing=10)
-        self.gen_btn = Button(text="Yeni Seed Üret", font_size="16sp")
-        self.gen_btn.bind(on_press=self.on_generate)
+        btn_row = BoxLayout(size_hint_y=None, height="52dp", spacing=8)
+        self.start_btn = Button(text="Başlat", font_size="15sp")
+        self.start_btn.bind(on_press=self.on_start)
 
-        self.copy_btn = Button(text="Temizle", font_size="16sp")
-        self.copy_btn.bind(on_press=self.on_clear)
+        self.stop_btn = Button(text="Durdur", font_size="15sp", disabled=True)
+        self.stop_btn.bind(on_press=self.on_stop)
 
-        btn_row.add_widget(self.gen_btn)
-        btn_row.add_widget(self.copy_btn)
+        self.clear_btn = Button(text="Temizle", font_size="15sp")
+        self.clear_btn.bind(on_press=self.on_clear)
+
+        btn_row.add_widget(self.start_btn)
+        btn_row.add_widget(self.stop_btn)
+        btn_row.add_widget(self.clear_btn)
         root.add_widget(btn_row)
 
         self.seed_box = TextInput(
             text="",
-            hint_text="Üretilen 256-bit HEX seed burada görünür...",
+            hint_text="Son üretilen 256-bit HEX seed...",
             readonly=True,
             size_hint_y=None,
-            height="72dp",
+            height="68dp",
             font_size="13sp",
         )
         root.add_widget(self.seed_box)
 
         self.status_lbl = Label(
-            text="Hazır - Yeni Seed Üret butonuna bas.",
+            text="Durum: Beklemede (0 tarama)",
             size_hint_y=None,
             height="32dp",
             font_size="14sp",
@@ -76,38 +87,68 @@ class SeedScannerApp(App):
             readonly=True,
             font_size="13sp",
             size_hint_y=None,
-            height="360dp",
+            height="380dp",
         )
         scroll.add_widget(self.output_box)
         root.add_widget(scroll)
 
         return root
 
-    def on_generate(self, instance):
-        self.gen_btn.disabled = True
-        self.status_lbl.text = "Seed ve adresler üretiliyor..."
-        threading.Thread(target=self._worker, daemon=True).start()
+    def on_start(self, instance):
+        if self._worker_thread and self._worker_thread.is_alive():
+            return
+        self._stop_event.clear()
+        self.start_btn.disabled = True
+        self.stop_btn.disabled = False
+        self._worker_thread = threading.Thread(target=self._loop_worker, daemon=True)
+        self._worker_thread.start()
 
-    def _worker(self):
-        seed_hex = generate_candidate_hex()
-        addrs = derive_sample_addresses(seed_hex)
-        lines = [f"HEX Seed:\n{seed_hex}\n", "Türetilen Örnek Adresler:"]
-        for coin, addr in addrs.items():
-            lines.append(f"{coin}: {addr}")
-        text = "\n".join(lines)
-        Clock.schedule_once(lambda dt: self._apply_result(seed_hex, text), 0)
+    def on_stop(self, instance):
+        self._stop_event.set()
+        self.start_btn.disabled = False
+        self.stop_btn.disabled = True
+        self.status_lbl.text = f"Durum: Durduruldu ({self._scan_count} tarama)"
 
-    def _apply_result(self, seed_hex: str, text: str):
+    def _loop_worker(self):
+        while not self._stop_event.is_set():
+            self._scan_count += 1
+            seed_hex = generate_candidate_hex()
+            addrs = derive_sample_addresses(seed_hex)
+            lines = [
+                f"Tarama #{self._scan_count}",
+                f"HEX: {seed_hex}",
+                f"BTC: {addrs['BTC']}",
+                f"ETH: {addrs['ETH']}",
+                f"TRX: {addrs['TRX']}",
+                f"SOL: {addrs['SOL']}",
+                f"LTC: {addrs['LTC']}",
+                f"DOGE: {addrs['DOGE']}",
+                f"XRP: {addrs['XRP']}",
+            ]
+            summary = "\n".join(lines)
+            Clock.schedule_once(
+                lambda dt, s=seed_hex, txt=summary, c=self._scan_count: self._update_ui(s, txt, c),
+                0,
+            )
+            if self._stop_event.wait(0.6):
+                break
+
+    def _update_ui(self, seed_hex: str, summary: str, count: int):
         self.seed_box.text = seed_hex
-        self.output_box.text = text
-        self.status_lbl.text = "Üretim tamamlandı."
-        self.gen_btn.disabled = False
+        self.output_box.text = summary
+        if not self._stop_event.is_set():
+            self.status_lbl.text = f"Durum: Çalışıyor ({count} tarama)"
 
     def on_clear(self, instance):
+        self._scan_count = 0
         self.seed_box.text = ""
         self.output_box.text = ""
-        self.status_lbl.text = "Temizlendi."
+        state = "Çalışıyor" if not self._stop_event.is_set() and self.start_btn.disabled else "Beklemede"
+        self.status_lbl.text = f"Durum: {state} (0 tarama)"
+
+    def on_stop_app(self):
+        self._stop_event.set()
 
 
 if __name__ == "__main__":
-    SeedScannerApp().run()
+    AutoScannerApp().run()
