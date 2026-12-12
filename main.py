@@ -23,6 +23,9 @@ Gy = 0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8
 B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 XRP_B58 = "rpshnaf39wBUDNEGHJKLM4PQRST7VWXYZ2bcdeCg65jkm8oFqi1tuvAxyz"
 
+USDT_ERC20 = "0xdac17f958d2ee523a2206206994597c13d831ec7"
+USDT_TRC20_HEX = "41a614f803b6fd780986a42c78ec9c7f77e6ded13c"
+
 BIP39_URL = "https://raw.githubusercontent.com/bitcoin/bips/master/bip-0039/english.txt"
 FALLBACK_WORDS = [
     "abandon", "ability", "able", "about", "above", "absent", "absorb", "abstract",
@@ -123,7 +126,7 @@ def save_found_record(text: str) -> str:
     return "found_wallets.txt"
 
 
-def _open_url(url: str, data: bytes = None, headers: dict = None, timeout: int = 8) -> str:
+def _open_url(url: str, data: bytes = None, headers: dict = None, timeout: int = 4) -> str:
     hdrs = {"User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36"}
     if headers:
         hdrs.update(headers)
@@ -143,7 +146,7 @@ def get_bip39_wordlist() -> list:
     if WORDLIST_CACHE and len(WORDLIST_CACHE) == 2048:
         return WORDLIST_CACHE
     try:
-        raw = _open_url(BIP39_URL, timeout=5)
+        raw = _open_url(BIP39_URL, timeout=3)
         words = [w.strip() for w in raw.splitlines() if w.strip()]
         if len(words) == 2048:
             WORDLIST_CACHE = words
@@ -282,6 +285,7 @@ def derive_real_wallets(priv_hex: str) -> dict:
     ltc_addr = b58check(b"\x30" + h160)
     doge_addr = b58check(b"\x1e" + h160)
     xrp_addr = b58check(b"\x00" + h160, XRP_B58)
+    sol_addr = b58encode(hashlib.sha256(comp_pub).digest())
 
     wif_key = b58check(b"\x80" + bytes.fromhex(priv_hex) + b"\x01")
     eth_hash = keccak256(uncomp_pub)[-20:]
@@ -298,6 +302,7 @@ def derive_real_wallets(priv_hex: str) -> dict:
         "LTC": ltc_addr,
         "DOGE": doge_addr,
         "XRP": xrp_addr,
+        "SOL": sol_addr,
     }
 
 
@@ -330,6 +335,22 @@ def fetch_eth_balance(addr: str) -> str:
 
 def fetch_bnb_balance(addr: str) -> str:
     return _evm_balance("https://bsc-dataseed.binance.org", addr, "BNB")
+
+
+def fetch_usdt_erc20_balance(addr: str) -> str:
+    clean = addr.lower().replace("0x", "").rjust(64, "0")
+    data_hex = "0x70a08231" + clean
+    payload = json.dumps({
+        "jsonrpc": "2.0",
+        "method": "eth_call",
+        "params": [{"to": USDT_ERC20, "data": data_hex}, "latest"],
+        "id": 1,
+    }).encode("utf-8")
+    raw = _open_url("https://ethereum-rpc.publicnode.com", data=payload, headers={"Content-Type": "application/json"})
+    data = json.loads(raw)
+    raw_val = data.get("result", "0x0")
+    val = int(raw_val, 16) if raw_val and raw_val != "0x" else 0
+    return f"{val / 1e6:.2f} USDT"
 
 
 def fetch_trx_balance(addr: str) -> str:
@@ -371,6 +392,19 @@ def fetch_xrp_balance(addr: str) -> str:
     return f"{drops / 1e6:.6f} XRP"
 
 
+def fetch_sol_balance(addr: str) -> str:
+    payload = json.dumps({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "getBalance",
+        "params": [addr],
+    }).encode("utf-8")
+    raw = _open_url("https://api.mainnet-beta.solana.com", data=payload, headers={"Content-Type": "application/json"})
+    data = json.loads(raw)
+    lamports = int(data.get("result", {}).get("value", 0))
+    return f"{lamports / 1e9:.6f} SOL"
+
+
 class KeyCheckerApp(App):
     def build(self):
         self.scan_count = 0
@@ -379,19 +413,19 @@ class KeyCheckerApp(App):
         self._was_running_on_pause = False
         self.last_wallets = {}
 
-        root = BoxLayout(orientation="vertical", padding=12, spacing=10)
+        root = BoxLayout(orientation="vertical", padding=12, spacing=8)
 
         title = Label(
-            text="KeyChecker Pro v2.2",
+            text="KeyChecker Pro v2.3 - Hizli Coklu Ag",
             color=(1, 1, 1, 1),
             size_hint_y=None,
-            height="36dp",
-            font_size="18sp",
+            height="34dp",
+            font_size="17sp",
             bold=True,
         )
         root.add_widget(title)
 
-        btn_row = BoxLayout(size_hint_y=None, height="48dp", spacing=8)
+        btn_row = BoxLayout(size_hint_y=None, height="46dp", spacing=8)
 
         self.start_btn = Button(text="Baslat", font_size="14sp")
         style_button(self.start_btn, (0.11, 0.48, 0.24, 1))
@@ -420,7 +454,7 @@ class KeyCheckerApp(App):
             hint_text="12 kelimelik Seed Phrase burada gorunur...",
             readonly=True,
             size_hint_y=None,
-            height="68dp",
+            height="64dp",
             font_size="13sp",
         )
         style_dark_input(self.phrase_box, (0.25, 0.75, 0.45, 0.8))
@@ -428,7 +462,7 @@ class KeyCheckerApp(App):
 
         self.custom_addr = TextInput(
             text="",
-            hint_text="Test icin kendi BTC / ETH / BNB / TRX / LTC / DOGE / XRP adresini yapistir...",
+            hint_text="Manuel adres yaz (BTC / ETH / BNB / TRX / LTC / DOGE / XRP / SOL)...",
             multiline=False,
             size_hint_y=None,
             height="42dp",
@@ -453,7 +487,7 @@ class KeyCheckerApp(App):
             readonly=True,
             font_size="12sp",
             size_hint_y=None,
-            height="450dp",
+            height="470dp",
         )
         style_dark_input(self.output_box, (0.35, 0.35, 0.35, 0.85))
         scroll.add_widget(self.output_box)
@@ -467,7 +501,7 @@ class KeyCheckerApp(App):
 
     def on_resume(self):
         if self._was_running_on_pause and self._event is None:
-            self._event = Clock.schedule_interval(self._tick, 4.0)
+            self._event = Clock.schedule_interval(self._tick, 1.2)
 
     def _safe_query(self, fn, addr: str) -> str:
         try:
@@ -479,11 +513,13 @@ class KeyCheckerApp(App):
         return {
             "BTC": self._safe_query(fetch_btc_balance, w["BTC"]),
             "ETH": self._safe_query(fetch_eth_balance, w["ETH"]),
+            "USDT": self._safe_query(fetch_usdt_erc20_balance, w["ETH"]),
             "BNB": self._safe_query(fetch_bnb_balance, w["BNB"]),
             "TRX": self._safe_query(fetch_trx_balance, w["TRX"]),
             "LTC": self._safe_query(fetch_ltc_balance, w["LTC"]),
             "DOGE": self._safe_query(fetch_doge_balance, w["DOGE"]),
             "XRP": self._safe_query(fetch_xrp_balance, w["XRP"]),
+            "SOL": self._safe_query(fetch_sol_balance, w["SOL"]),
         }
 
     def _tick(self, dt):
@@ -494,22 +530,23 @@ class KeyCheckerApp(App):
 
         res = self._query_all(w)
         has_bal = any(
-            not r.startswith("0.000000") and "Hata" not in r
+            not r.startswith("0.000000") and not r.startswith("0.00 USDT") and "Hata" not in r
             for r in res.values()
         )
 
         lines = [
             f"=== Tarama #{self.scan_count} ===",
-            f"Seed Phrase: {phrase}",
+            f"Seed: {phrase}",
             f"HEX: {priv_hex}",
-            f"WIF: {w['WIF']}",
             f"BTC: {w['BTC']} -> {res['BTC']}",
             f"ETH: {w['ETH']} -> {res['ETH']}",
+            f"USDT: {res['USDT']}",
             f"BNB: {w['BNB']} -> {res['BNB']}",
             f"TRX: {w['TRX']} -> {res['TRX']}",
             f"LTC: {w['LTC']} -> {res['LTC']}",
             f"DOGE: {w['DOGE']} -> {res['DOGE']}",
             f"XRP: {w['XRP']} -> {res['XRP']}",
+            f"SOL: {w['SOL']} -> {res['SOL']}",
         ]
         summary = "\n".join(lines)
 
@@ -530,8 +567,9 @@ class KeyCheckerApp(App):
         if manual:
             if manual.startswith("0x"):
                 eth_r = self._safe_query(fetch_eth_balance, manual)
+                usdt_r = self._safe_query(fetch_usdt_erc20_balance, manual)
                 bnb_r = self._safe_query(fetch_bnb_balance, manual)
-                res = f"ETH: {eth_r} | BNB: {bnb_r}"
+                res = f"ETH: {eth_r} | USDT: {usdt_r} | BNB: {bnb_r}"
             elif manual.startswith("T"):
                 res = self._safe_query(fetch_trx_balance, manual)
             elif manual.startswith("L") or manual.startswith("M"):
@@ -540,6 +578,8 @@ class KeyCheckerApp(App):
                 res = self._safe_query(fetch_doge_balance, manual)
             elif manual.startswith("r"):
                 res = self._safe_query(fetch_xrp_balance, manual)
+            elif len(manual) >= 32 and not manual.startswith(("1", "3", "bc1")):
+                res = self._safe_query(fetch_sol_balance, manual)
             else:
                 res = self._safe_query(fetch_btc_balance, manual)
             self.output_box.text = f"Manuel Adres Kontrolu:\n{manual}\nSonuc: {res}"
@@ -556,18 +596,20 @@ class KeyCheckerApp(App):
             f"Son Cuzdan Bakiye Sorgusu:\n"
             f"BTC: {w['BTC']} -> {res['BTC']}\n"
             f"ETH: {w['ETH']} -> {res['ETH']}\n"
+            f"USDT: {res['USDT']}\n"
             f"BNB: {w['BNB']} -> {res['BNB']}\n"
             f"TRX: {w['TRX']} -> {res['TRX']}\n"
             f"LTC: {w['LTC']} -> {res['LTC']}\n"
             f"DOGE: {w['DOGE']} -> {res['DOGE']}\n"
-            f"XRP: {w['XRP']} -> {res['XRP']}"
+            f"XRP: {w['XRP']} -> {res['XRP']}\n"
+            f"SOL: {w['SOL']} -> {res['SOL']}"
         )
         self.status_lbl.text = "Bakiye sorgusu tamamlandi."
 
     def start_scan(self, instance):
         if self._event is None:
             self._tick(0)
-            self._event = Clock.schedule_interval(self._tick, 4.0)
+            self._event = Clock.schedule_interval(self._tick, 1.2)
 
     def stop_scan(self, instance):
         if self._event is not None:
