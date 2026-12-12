@@ -1,3 +1,4 @@
+import datetime
 import hashlib
 import json
 import os
@@ -47,6 +48,39 @@ FALLBACK_WORDS = [
 ]
 
 WORDLIST_CACHE = None
+
+
+def trigger_found_signal():
+    try:
+        from jnius import autoclass
+        PythonActivity = autoclass("org.kivy.android.PythonActivity")
+        Context = autoclass("android.content.Context")
+        ToneGenerator = autoclass("android.media.ToneGenerator")
+        AudioManager = autoclass("android.media.AudioManager")
+
+        tg = ToneGenerator(AudioManager.STREAM_ALARM, 100)
+        tg.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 1200)
+
+        act = PythonActivity.mActivity
+        vib = act.getSystemService(Context.VIBRATOR_SERVICE)
+        if vib is not None:
+            vib.vibrate(1000)
+    except Exception:
+        pass
+
+
+def save_found_record(text: str) -> str:
+    stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    entry = f"\n[{stamp}]\n{text}\n{'-' * 40}\n"
+    paths = ["/sdcard/Download/found_wallets.txt", "found_wallets.txt"]
+    for p in paths:
+        try:
+            with open(p, "a", encoding="utf-8") as f:
+                f.write(entry)
+            return p
+        except Exception:
+            continue
+    return "found_wallets.txt"
 
 
 def _open_url(url: str, data: bytes = None, headers: dict = None, timeout: int = 8) -> str:
@@ -276,12 +310,13 @@ class KeyCheckerApp(App):
         self.scan_count = 0
         self.found_count = 0
         self._event = None
+        self._was_running_on_pause = False
         self.last_wallets = {}
 
         root = BoxLayout(orientation="vertical", padding=14, spacing=10)
 
         title = Label(
-            text="KeyChecker Pro v1.9 - 5 Ag Bakiye Tarayici",
+            text="KeyChecker Pro v2.0 - Arka Plan & Sinyal",
             size_hint_y=None,
             height="38dp",
             font_size="16sp",
@@ -349,6 +384,14 @@ class KeyCheckerApp(App):
 
         return root
 
+    def on_pause(self):
+        self._was_running_on_pause = self._event is not None
+        return True
+
+    def on_resume(self):
+        if self._was_running_on_pause and self._event is None:
+            self._event = Clock.schedule_interval(self._tick, 4.0)
+
     def _safe_query(self, fn, addr: str) -> str:
         try:
             return fn(addr)
@@ -372,9 +415,6 @@ class KeyCheckerApp(App):
             not r.startswith("0.000000") and "Hata" not in r
             for r in results
         )
-        if has_bal:
-            self.found_count += 1
-            self.stop_scan(None)
 
         lines = [
             f"=== Tarama #{self.scan_count} ===",
@@ -387,9 +427,19 @@ class KeyCheckerApp(App):
             f"LTC: {w['LTC']} -> {ltc_res}",
             f"DOGE: {w['DOGE']} -> {doge_res}",
         ]
+        summary = "\n".join(lines)
+
+        if has_bal:
+            self.found_count += 1
+            saved_path = save_found_record(summary)
+            trigger_found_signal()
+            self.stop_scan(None)
+            self.status_lbl.text = f"BAKIYE BULUNDU! Kayit: {saved_path}"
+
         self.phrase_box.text = phrase
-        self.output_box.text = "\n".join(lines)
-        self.status_lbl.text = f"Calisiyor | Tarama: {self.scan_count} | Bulunan: {self.found_count}"
+        self.output_box.text = summary
+        if not has_bal:
+            self.status_lbl.text = f"Calisiyor | Tarama: {self.scan_count} | Bulunan: {self.found_count}"
 
     def check_current_balances(self, instance):
         manual = self.custom_addr.text.strip()
