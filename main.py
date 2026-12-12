@@ -7,11 +7,15 @@ import urllib.request
 
 from kivy.app import App
 from kivy.clock import Clock
+from kivy.core.window import Window
+from kivy.graphics import Color, Line, Rectangle
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.label import Label
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
+
+Window.clearcolor = (0, 0, 0, 1)
 
 P = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
 Gx = 0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798
@@ -49,6 +53,41 @@ FALLBACK_WORDS = [
 ]
 
 WORDLIST_CACHE = None
+
+
+def style_button(btn: Button, bg_rgba, border_rgba=(1, 1, 1, 0.25)):
+    btn.background_normal = ""
+    btn.background_down = ""
+    btn.background_color = (0, 0, 0, 0)
+    btn.color = (1, 1, 1, 1)
+    btn.bold = True
+
+    def _redraw(*args):
+        btn.canvas.before.clear()
+        with btn.canvas.before:
+            Color(*bg_rgba)
+            Rectangle(pos=btn.pos, size=btn.size)
+            Color(*border_rgba)
+            Line(rectangle=(btn.x, btn.y, btn.width, btn.height), width=1.1)
+
+    btn.bind(pos=_redraw, size=_redraw)
+    _redraw()
+
+
+def style_dark_input(inp: TextInput, border_rgba=(0.35, 0.35, 0.35, 1)):
+    inp.background_color = (0.06, 0.06, 0.06, 1)
+    inp.foreground_color = (1, 1, 1, 1)
+    inp.cursor_color = (1, 1, 1, 1)
+    inp.hint_text_color = (0.6, 0.6, 0.6, 1)
+
+    def _redraw(*args):
+        inp.canvas.after.clear()
+        with inp.canvas.after:
+            Color(*border_rgba)
+            Line(rectangle=(inp.x, inp.y, inp.width, inp.height), width=1.0)
+
+    inp.bind(pos=_redraw, size=_redraw)
+    _redraw()
 
 
 def trigger_found_signal():
@@ -340,28 +379,34 @@ class KeyCheckerApp(App):
         self._was_running_on_pause = False
         self.last_wallets = {}
 
-        root = BoxLayout(orientation="vertical", padding=14, spacing=10)
+        root = BoxLayout(orientation="vertical", padding=12, spacing=10)
 
         title = Label(
-            text="KeyChecker Pro v2.1 - 7 Ag Bakiye Tarayici",
+            text="KeyChecker Pro v2.2",
+            color=(1, 1, 1, 1),
             size_hint_y=None,
-            height="38dp",
-            font_size="16sp",
+            height="36dp",
+            font_size="18sp",
             bold=True,
         )
         root.add_widget(title)
 
         btn_row = BoxLayout(size_hint_y=None, height="48dp", spacing=8)
+
         self.start_btn = Button(text="Baslat", font_size="14sp")
+        style_button(self.start_btn, (0.11, 0.48, 0.24, 1))
         self.start_btn.bind(on_press=self.start_scan)
 
         self.stop_btn = Button(text="Durdur", font_size="14sp")
+        style_button(self.stop_btn, (0.62, 0.14, 0.14, 1))
         self.stop_btn.bind(on_press=self.stop_scan)
 
         self.check_btn = Button(text="Bakiye Sor", font_size="14sp")
+        style_button(self.check_btn, (0.11, 0.37, 0.65, 1))
         self.check_btn.bind(on_press=self.check_current_balances)
 
         self.clear_btn = Button(text="Temizle", font_size="14sp")
+        style_button(self.clear_btn, (0.66, 0.39, 0.08, 1))
         self.clear_btn.bind(on_press=self.clear_all)
 
         btn_row.add_widget(self.start_btn)
@@ -378,6 +423,7 @@ class KeyCheckerApp(App):
             height="68dp",
             font_size="13sp",
         )
+        style_dark_input(self.phrase_box, (0.25, 0.75, 0.45, 0.8))
         root.add_widget(self.phrase_box)
 
         self.custom_addr = TextInput(
@@ -388,13 +434,16 @@ class KeyCheckerApp(App):
             height="42dp",
             font_size="13sp",
         )
+        style_dark_input(self.custom_addr, (0.25, 0.55, 0.85, 0.8))
         root.add_widget(self.custom_addr)
 
         self.status_lbl = Label(
             text="Hazir | Tarama: 0 | Bulunan: 0",
+            color=(1, 1, 1, 1),
             size_hint_y=None,
             height="28dp",
             font_size="13sp",
+            bold=True,
         )
         root.add_widget(self.status_lbl)
 
@@ -406,6 +455,7 @@ class KeyCheckerApp(App):
             size_hint_y=None,
             height="450dp",
         )
+        style_dark_input(self.output_box, (0.35, 0.35, 0.35, 0.85))
         scroll.add_widget(self.output_box)
         root.add_widget(scroll)
 
